@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `block_secrets.py` also scans the files staged for a plain `git commit`, not only the
+  paths the command names, so a key staged earlier is blocked. `git commit -a` still scans
+  only what the command names.
+
 ## 0.1.0
 
 - `block_secrets.py` blocks a `git add` or `git commit` whose command line, or a file it names,
