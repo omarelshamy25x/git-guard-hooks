@@ -324,3 +324,15 @@ def test_staged_paths_is_empty_outside_a_repository(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
     assert block_secrets.staged_paths() == []
+
+
+def test_the_hook_blocks_a_plain_commit_with_a_staged_key(tmp_path, monkeypatch):
+    _git_repo_with_staged(tmp_path, 'KEY = "sk-' + "a" * 24 + '"\n')
+    monkeypatch.chdir(tmp_path)
+    assert run("block_secrets.py", bash('git commit -m "wip"')).returncode == 2
+
+
+def test_the_hook_allows_a_plain_commit_with_a_clean_staged_file(tmp_path, monkeypatch):
+    _git_repo_with_staged(tmp_path, "print('hello')\n")
+    monkeypatch.chdir(tmp_path)
+    assert run("block_secrets.py", bash('git commit -m "wip"')).returncode == 0
