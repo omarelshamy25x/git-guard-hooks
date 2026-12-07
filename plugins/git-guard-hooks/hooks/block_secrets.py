@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -35,6 +36,8 @@ SKIP_SUFFIXES = (".lock", ".min.js", ".png", ".jpg", ".gif", ".zip", ".pdf", ".w
 
 #: The largest file this hook will read. A bigger one is not a place a key gets pasted.
 MAX_BYTES = 2 * 1024 * 1024
+# Seconds the hook waits for git when it lists the staged files.
+GIT_TIMEOUT = 3
 
 
 def find_secrets(text: str) -> list:
@@ -90,13 +93,39 @@ def paths_in(cmd: str) -> list:
             found.append(part)
     return found
 
+def staged_paths() -> list:
+    """Files already staged in the current repository, as paths that exist on disk.
 
-def scan(cmd: str) -> list:
+    A plain ``git commit`` names no files, so what is staged is the only place a key can hide.
+    Any failure (not a repository, git missing, a slow repository) returns an empty list, so the
+    hook falls back to what it did before and never blocks a command because git misbehaved.
+    """
+    try:
+        top = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True, timeout=GIT_TIMEOUT,
+        )
+        if top.returncode != 0:
+            return []
+        root = top.stdout.strip()
+        diff = subprocess.run(
+            ["git", "diff", "--cached", "--name-only", "--diff-filter=ACM"],
+            capture_output=True, text=True, timeout=GIT_TIMEOUT, cwd=root,
+        )
+        if diff.returncode != 0:
+            return []
+    except (OSError, subprocess.SubprocessError):
+        return []
+    paths = (os.path.join(root, line) for line in diff.stdout.splitlines() if line)
+    return [path for path in paths if os.path.isfile(path)]
+
+
+def scan(cmd: str, extra_paths=()) -> list:
     """Everything the command would put into a commit that looks like a credential."""
     findings = []
     for name, sample in find_secrets(cmd):
         findings.append(("the command line", name, sample))
-    for path in paths_in(cmd):
+    for path in dict.fromkeys(list(paths_in(cmd)) + list(extra_paths)):
         if path.endswith(SKIP_SUFFIXES):
             continue
         try:
@@ -113,9 +142,10 @@ def scan(cmd: str) -> list:
 
 def main() -> int:
     cmd = command(read_event())
-    if git_subcommand(cmd) not in ("add", "commit", "stage"):
+    subcommand = git_subcommand(cmd)
+    if subcommand not in ("add", "commit", "stage"):
         return 0
-    findings = scan(cmd)
+    findings = scan(cmd, staged_paths() if subcommand == "commit" else ())
     if not findings:
         return 0
     lines = ["Blocked: this git command would commit something that looks like a credential."]

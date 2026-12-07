@@ -289,3 +289,50 @@ def test_the_names_borrow_no_brand():
     for path in (ROOT / ".claude-plugin" / "marketplace.json", PLUGIN / ".claude-plugin" / "plugin.json"):
         name = json.loads(path.read_text(encoding="utf-8"))["name"].lower()
         assert "claude" not in name and "anthropic" not in name
+
+
+def _git_repo_with_staged(tmp_path, content):
+    import shutil
+    import subprocess
+
+    if shutil.which("git") is None:
+        import pytest
+
+        pytest.skip("git is not installed")
+    subprocess.run(["git", "init", "-q"], cwd=str(tmp_path), check=True)
+    (tmp_path / "config.py").write_text(content, encoding="utf-8")
+    subprocess.run(["git", "add", "config.py"], cwd=str(tmp_path), check=True)
+
+
+def test_a_plain_commit_is_blocked_when_a_staged_file_holds_a_key(tmp_path, monkeypatch):
+    _git_repo_with_staged(tmp_path, 'KEY = "sk-' + "a" * 24 + '"\n')
+    monkeypatch.chdir(tmp_path)
+    paths = block_secrets.staged_paths()
+    assert paths
+    assert block_secrets.scan('git commit -m "wip"', paths)
+
+
+def test_a_plain_commit_is_allowed_when_the_staged_file_is_clean(tmp_path, monkeypatch):
+    _git_repo_with_staged(tmp_path, "print('hello')\n")
+    monkeypatch.chdir(tmp_path)
+    paths = block_secrets.staged_paths()
+    assert paths
+    assert block_secrets.scan('git commit -m "wip"', paths) == []
+
+
+def test_staged_paths_is_empty_outside_a_repository(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    assert block_secrets.staged_paths() == []
+
+
+def test_the_hook_blocks_a_plain_commit_with_a_staged_key(tmp_path, monkeypatch):
+    _git_repo_with_staged(tmp_path, 'KEY = "sk-' + "a" * 24 + '"\n')
+    monkeypatch.chdir(tmp_path)
+    assert run("block_secrets.py", bash('git commit -m "wip"')).returncode == 2
+
+
+def test_the_hook_allows_a_plain_commit_with_a_clean_staged_file(tmp_path, monkeypatch):
+    _git_repo_with_staged(tmp_path, "print('hello')\n")
+    monkeypatch.chdir(tmp_path)
+    assert run("block_secrets.py", bash('git commit -m "wip"')).returncode == 0
